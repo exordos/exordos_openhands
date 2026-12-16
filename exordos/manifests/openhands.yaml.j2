@@ -1,0 +1,215 @@
+name: openhands
+tags:
+- user
+description: Self-hosted web control center for running AI coding agents and agent automations across local, remote, and cloud backends.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.6.8
+  ecosystem_realm:
+    from_version: 0.6.8
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    link: $core.vs.variables.$realm_ingress_ipv4
+    kind: resource
+resources:
+  $core.compute.nodes:
+    openhands_node:
+      name: openhands
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $openhands.imports.$var_default_cores:value
+      ram: $openhands.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.openhands }}"
+          label: root
+        - size: $core.vs.variables.$openhands_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    openhands_realm_ingress_ipv4:
+      name: openhands_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    openhands_realm_public_scheme:
+      name: openhands_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    openhands_realm_public_record:
+      name: openhands_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags:
+      - user
+    openhands_data_disk_size:
+      name: openhands_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    openhands_realm_ingress_ipv4:
+      name: openhands_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$openhands_realm_ingress_ipv4:uuid
+      value: $openhands.imports.$var_realm_ingress_ipv4:value
+    openhands_realm_public_scheme:
+      name: openhands_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$openhands_realm_public_scheme:uuid
+      value: https
+    openhands_realm_public_record:
+      name: openhands_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$openhands_realm_public_record:uuid
+      value: openhands
+    openhands_data_disk_size:
+      name: openhands data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 20
+      variable: $core.vs.variables.$openhands_data_disk_size:uuid
+  $core.config.configs:
+    openhands_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/openhands/openhands.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$openhands_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_openhands-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain for the canvas UI; TLS terminates at the realm load balancer in front of port 8000.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Log level for the agent-server and automation backends (e.g. INFO, WARNING).
+          # LOG_LEVEL: left unset - the launcher defaults to WARNING. A deployer can set it here.
+          # Comma-separated public hostnames accepted in Host/Origin headers. Only relevant for loopback binds (the DNS-rebinding guard); the service binds 0.0.0.0, so it is not needed. A deployer fronting a loopback bind can set it here.
+          # OH_ALLOWED_HOSTS: left unset - the 0.0.0.0 bind accepts any Host.
+          # Switched off (the plan's dependencies): PostHog telemetry (frontend, agent-server, automation).
+          # DO_NOT_TRACK turns off the agent-server telemetry; VITE_DO_NOT_TRACK is what the launcher checks for the automation backend (and was baked into the frontend bundle at build).
+          DO_NOT_TRACK=1
+          VITE_DO_NOT_TRACK=1
+          # Switched off (the plan's dependencies): PostgreSQL for the automation database (optional).
+          # AUTOMATION_DB_URL: left unset - the automation backend uses SQLite under ~/.openhands and migrates its own schema on start.
+          # Switched off (the plan's dependencies): DigitalOcean Managed Agents (MARS) bridge (optional).
+          # MARS_WEB: left unset - off without it.
+          OH_SECRET_KEY='{$core.secret.passwords.$openhands_secret_oh_secret_key:value}'
+          LOCAL_BACKEND_API_KEY='{$core.secret.passwords.$openhands_secret_local_backend_api_key:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$openhands_realm_public_scheme:value}://{$core.dns.domains.records.$openhands_dns:full_name}'
+          # Public base URL the automation backend puts in webhook/callback URLs: the realm's public address, not the launcher default of http://localhost:8000.
+          AUTOMATION_BASE_URL='{$core.vs.variables.$openhands_realm_public_scheme:value}://{$core.dns.domains.records.$openhands_dns:full_name}'
+          "
+  $core.em.services:
+    openhands_agent_canvas:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: openhands-agent-canvas
+      path: /usr/local/libexec/elementizer/openhands/run.sh . node bin/agent-canvas.mjs --public --host 0.0.0.0
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$openhands_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $openhands.imports.$core_lb.backend_pools:
+    openhands_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $openhands.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$openhands_node:default_network:ipv4
+        port: 8000
+        weight: 1
+  $core.dns.domains.records:
+    openhands_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$openhands_realm_public_record:value
+        address: $core.vs.variables.$openhands_realm_ingress_ipv4:value
+  $openhands.imports.$core_lb.vhosts:
+    openhands_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $openhands.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$openhands_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$openhands_http.routes:
+    openhands_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$openhands_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$openhands_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    openhands_secret_oh_secret_key:
+      name: openhands_secret_oh_secret_key
+      description: openhands OH_SECRET_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    openhands_secret_local_backend_api_key:
+      name: openhands_secret_local_backend_api_key
+      description: openhands LOCAL_BACKEND_API_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+exports:
+  var_openhands_realm_ingress_ipv4:
+    link: $core.vs.variables.$openhands_realm_ingress_ipv4
+  var_openhands_realm_public_scheme:
+    link: $core.vs.variables.$openhands_realm_public_scheme
+  var_openhands_realm_public_record:
+    link: $core.vs.variables.$openhands_realm_public_record
+  elementizer_publication_pool_openhands_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$openhands_ui_pool
